@@ -1,4 +1,3 @@
-
 name: Build APK
 
 on:
@@ -6,42 +5,72 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout Repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - uses: actions/setup-java@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+          cache: gradle
 
-      - name: Prepare web folder
+      - name: Prepare Web Folder
         run: |
           mkdir -p www
           cp index.html manifest.json sw.js icon.svg www/
 
-      - run: npm install
-      - run: npx cap add android
+      - name: Install Dependencies
+        run: npm install
 
-      - name: Add widget and permissions
+      - name: Add Android Platform
+        run: npx cap add android
+
+      - name: Add Widget and Permissions
         run: python3 add_native.py
 
-      - run: npx cap sync android
+      - name: Sync Capacitor
+        run: npx cap sync android
 
-      - name: Build APK
+      - name: Build APK with Retry
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
 
-      - uses: actions/upload-artifact@v4
+          for attempt in 1 2 3; do
+            echo "Build attempt $attempt"
+
+            if ./gradlew assembleDebug --no-daemon; then
+              echo "APK Build Successful!"
+              exit 0
+            fi
+
+            if [ "$attempt" -lt 3 ]; then
+              echo "Build failed. Retrying after waiting..."
+              sleep $((attempt * 30))
+            fi
+          done
+
+          echo "APK Build Failed after 3 attempts"
+          exit 1
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: LionClock-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
